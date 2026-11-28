@@ -1,0 +1,497 @@
+name: TR Klavye APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Imza anahtari ve lisanslar
+        run: |
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Proje dosyalarini olustur
+        run: |
+          mkdir -p app/src/main/java/com/veysel/trklavye app/src/main/res/xml app/src/main/res/drawable
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "TRKlavye"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.veysel.trklavye'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.veysel.trklavye'
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled true
+                      shrinkResources true
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+                      signingConfig signingConfigs.debug
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              lint {
+                  abortOnError false
+                  checkReleaseBuilds false
+              }
+          }
+          tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+          EOF
+
+          echo "-dontwarn **" > app/proguard-rules.pro
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+              <uses-feature android:name="android.software.leanback" android:required="false" />
+              <application
+                  android:allowBackup="false"
+                  android:label="TR Klavye"
+                  android:icon="@drawable/banner"
+                  android:banner="@drawable/banner"
+                  android:theme="@android:style/Theme.Material">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <activity android:name=".MapActivity" android:exported="false" />
+                  <service
+                      android:name=".TrIme"
+                      android:label="TR Klavye"
+                      android:permission="android.permission.BIND_INPUT_METHOD"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.view.InputMethod" />
+                      </intent-filter>
+                      <meta-data android:name="android.view.im" android:resource="@xml/method" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/method.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.veysel.trklavye.MainActivity" />
+          EOF
+
+          cat > app/src/main/res/drawable/banner.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="320dp" android:height="180dp"
+              android:viewportWidth="320" android:viewportHeight="180">
+              <path android:fillColor="#FF1B1F27" android:pathData="M0,0h320v180h-320z" />
+              <path android:fillColor="#FF3D4455" android:pathData="M40,30h240v120h-240z" />
+              <path android:fillColor="#FFFFB300" android:pathData="M90,60h60v16h-60z" />
+              <path android:fillColor="#FFFFB300" android:pathData="M112,60h16v70h-16z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M175,60h16v70h-16z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M175,60h40v16h-40z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M175,88h40v16h-40z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M205,60h16v44h-16z" />
+              <path android:fillColor="#FFFFFFFF" android:pathData="M200,104h16v26h-16z" />
+          </vector>
+          EOF
+
+          cat > app/src/main/java/com/veysel/trklavye/U.java <<'EOF'
+          package com.veysel.trklavye;
+
+          import android.content.*;
+          import android.graphics.drawable.*;
+          import android.view.*;
+          import android.widget.*;
+
+          final class U {
+              static SharedPreferences p(Context c) { return c.getSharedPreferences("m", 0); }
+
+              static int dp(Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density); }
+
+              static TextView tv(Context c, String t, int sp, int color) {
+                  TextView x = new TextView(c);
+                  x.setText(t);
+                  x.setTextSize(sp);
+                  x.setTextColor(color);
+                  x.setPadding(0, dp(c, 8), 0, dp(c, 4));
+                  return x;
+              }
+
+              static Button btn(Context c, String t, View.OnClickListener o) {
+                  Button b = new Button(c);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  b.setTextSize(18);
+                  b.setTextColor(0xFFFFFFFF);
+                  b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                  StateListDrawable s = new StateListDrawable();
+                  s.addState(new int[]{android.R.attr.state_focused}, new ColorDrawable(0xFF1565C0));
+                  s.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(0xFF1565C0));
+                  s.addState(new int[]{}, new ColorDrawable(0xFF2A2A2A));
+                  b.setBackground(s);
+                  b.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.topMargin = dp(c, 8);
+                  b.setLayoutParams(lp);
+                  b.setOnClickListener(o);
+                  return b;
+              }
+
+              static void open(Context c, Intent i) {
+                  try {
+                      c.startActivity(i);
+                  } catch (Exception e) {
+                      Toast.makeText(c, "Bu ekran bu cihazda yok", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              static boolean isMod(int k) {
+                  return k == KeyEvent.KEYCODE_SHIFT_LEFT || k == KeyEvent.KEYCODE_SHIFT_RIGHT
+                      || k == KeyEvent.KEYCODE_ALT_LEFT || k == KeyEvent.KEYCODE_ALT_RIGHT
+                      || k == KeyEvent.KEYCODE_CTRL_LEFT || k == KeyEvent.KEYCODE_CTRL_RIGHT
+                      || k == KeyEvent.KEYCODE_META_LEFT || k == KeyEvent.KEYCODE_META_RIGHT
+                      || k == KeyEvent.KEYCODE_CAPS_LOCK || k == KeyEvent.KEYCODE_FUNCTION;
+              }
+
+              // 1 = Shift, 2 = AltGr (sag Alt), 4 = Ctrl, 8 = sol Alt
+              static int mod(KeyEvent e) {
+                  int m = e.getMetaState();
+                  int r = 0;
+                  if (e.isShiftPressed()) r |= 1;
+                  if ((m & KeyEvent.META_ALT_RIGHT_ON) != 0) r |= 2;
+                  if (e.isCtrlPressed()) r |= 4;
+                  if ((m & KeyEvent.META_ALT_LEFT_ON) != 0) r |= 8;
+                  return r;
+              }
+
+              static String desc(int c, int m) {
+                  String s = "";
+                  if ((m & 4) != 0) s += "Ctrl+";
+                  if ((m & 8) != 0) s += "Alt+";
+                  if ((m & 2) != 0) s += "AltGr+";
+                  if ((m & 1) != 0) s += "Shift+";
+                  return s + KeyEvent.keyCodeToString(c).replace("KEYCODE_", "");
+              }
+
+              static boolean letter(int k) {
+                  return k == KeyEvent.KEYCODE_LEFT_BRACKET || k == KeyEvent.KEYCODE_RIGHT_BRACKET
+                      || k == KeyEvent.KEYCODE_SEMICOLON || k == KeyEvent.KEYCODE_APOSTROPHE
+                      || k == KeyEvent.KEYCODE_COMMA || k == KeyEvent.KEYCODE_PERIOD
+                      || k == KeyEvent.KEYCODE_I;
+              }
+
+              static String[] a(String n, String s, String g) { return new String[]{n, s, g}; }
+
+              // Turkce Q duzeni: {normal, shift, AltGr}. null = tusu degistirme.
+              static String[] def(int k) {
+                  switch (k) {
+                      case KeyEvent.KEYCODE_GRAVE: return a("\"", "é", null);
+                      case KeyEvent.KEYCODE_2: return a("2", "'", null);
+                      case KeyEvent.KEYCODE_3: return a("3", "^", "#");
+                      case KeyEvent.KEYCODE_4: return a("4", "+", "$");
+                      case KeyEvent.KEYCODE_6: return a("6", "&", null);
+                      case KeyEvent.KEYCODE_7: return a("7", "/", "{");
+                      case KeyEvent.KEYCODE_8: return a("8", "(", "[");
+                      case KeyEvent.KEYCODE_9: return a("9", ")", "]");
+                      case KeyEvent.KEYCODE_0: return a("0", "=", "}");
+                      case KeyEvent.KEYCODE_MINUS: return a("*", "?", "\\");
+                      case KeyEvent.KEYCODE_EQUALS: return a("-", "_", null);
+                      case KeyEvent.KEYCODE_Q: return a(null, null, "@");
+                      case KeyEvent.KEYCODE_E: return a(null, null, "€");
+                      case KeyEvent.KEYCODE_T: return a(null, null, "₺");
+                      case KeyEvent.KEYCODE_LEFT_BRACKET: return a("ğ", "Ğ", null);
+                      case KeyEvent.KEYCODE_RIGHT_BRACKET: return a("ü", "Ü", null);
+                      case KeyEvent.KEYCODE_SEMICOLON: return a("ş", "Ş", null);
+                      case KeyEvent.KEYCODE_APOSTROPHE: return a("i", "İ", null);
+                      case KeyEvent.KEYCODE_COMMA: return a("ö", "Ö", null);
+                      case KeyEvent.KEYCODE_PERIOD: return a("ç", "Ç", null);
+                      case KeyEvent.KEYCODE_SLASH: return a(".", ":", null);
+                      case KeyEvent.KEYCODE_BACKSLASH: return a(",", ";", null);
+                      case KeyEvent.KEYCODE_I: return a("ı", "I", null);
+                      default: return null;
+                  }
+              }
+
+              static String tr(int k, KeyEvent e, int mod) {
+                  if ((mod & 12) != 0) return null;
+                  String[] d = def(k);
+                  if (d == null) return null;
+                  if ((mod & 2) != 0) return d[2];
+                  boolean sh = (mod & 1) != 0;
+                  if (letter(k) && e.isCapsLockOn()) sh = !sh;
+                  return d[sh ? 1 : 0];
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/veysel/trklavye/TrIme.java <<'EOF'
+          package com.veysel.trklavye;
+
+          import android.content.Intent;
+          import android.inputmethodservice.InputMethodService;
+          import android.provider.Settings;
+          import android.view.KeyEvent;
+          import android.view.inputmethod.InputConnection;
+          import android.view.inputmethod.InputMethodManager;
+          import java.util.HashSet;
+
+          public class TrIme extends InputMethodService {
+              final HashSet<Integer> held = new HashSet<>();
+
+              @Override public boolean onEvaluateInputViewShown() { return false; }
+
+              @Override public boolean onKeyDown(int k, KeyEvent e) {
+                  if (U.isMod(k)) return super.onKeyDown(k, e);
+                  int mod = U.mod(e);
+                  String r = U.p(this).getString("k" + k + "_" + mod, null);
+                  if (r == null && k == KeyEvent.KEYCODE_SPACE && mod == 4) r = "Apicker";
+                  if (r == null && U.p(this).getBoolean("tr", true)) {
+                      String t = U.tr(k, e, mod);
+                      if (t != null) r = "C" + t;
+                  }
+                  if (r == null) return super.onKeyDown(k, e);
+                  if (r.charAt(0) == 'A') {
+                      if (e.getRepeatCount() == 0) act(r.substring(1));
+                      held.add(k);
+                      return true;
+                  }
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic == null) return super.onKeyDown(k, e);
+                  ic.commitText(r.substring(1), 1);
+                  held.add(k);
+                  return true;
+              }
+
+              @Override public boolean onKeyUp(int k, KeyEvent e) {
+                  if (held.remove(k)) return true;
+                  return super.onKeyUp(k, e);
+              }
+
+              void act(String a) {
+                  if (a.equals("picker")) {
+                      ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+                  } else {
+                      U.open(this, new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/veysel/trklavye/MainActivity.java <<'EOF'
+          package com.veysel.trklavye;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.inputmethod.*;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              TextView st;
+              Button tg;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  ScrollView sv = new ScrollView(this);
+                  sv.setBackgroundColor(0xFF000000);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  int pad = U.dp(this, 40);
+                  l.setPadding(pad, pad / 2, pad, pad / 2);
+                  sv.addView(l);
+                  l.addView(U.tv(this, "TR Klavye", 28, 0xFFFFFFFF));
+                  st = U.tv(this, "", 18, 0xFFFFB300);
+                  l.addView(st);
+                  l.addView(U.btn(this, "1) Klavyeyi etkinleştir", v ->
+                      U.open(this, new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))));
+                  l.addView(U.btn(this, "2) Klavyeyi seç (klavye değiştirici)", v ->
+                      ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker()));
+                  l.addView(U.btn(this, "Tuş atamaları ve kısayollar", v ->
+                      startActivity(new Intent(this, MapActivity.class))));
+                  tg = U.btn(this, "", v -> {
+                      SharedPreferences sp = U.p(this);
+                      sp.edit().putBoolean("tr", !sp.getBoolean("tr", true)).apply();
+                      refresh();
+                  });
+                  l.addView(tg);
+                  EditText et = new EditText(this);
+                  et.setHint("Buraya yazarak dene: ğ ü ş ı İ ö ç");
+                  et.setHintTextColor(0xFF777777);
+                  et.setTextColor(0xFFFFFFFF);
+                  et.setTextSize(20);
+                  l.addView(et);
+                  TextView c = U.tv(this, "Yapımcı: Veysel Alemdar", 14, 0xFF888888);
+                  c.setPadding(0, U.dp(this, 24), 0, 0);
+                  l.addView(c);
+                  setContentView(sv);
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  refresh();
+              }
+
+              void refresh() {
+                  InputMethodManager m = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                  boolean en = false;
+                  for (InputMethodInfo i : m.getEnabledInputMethodList())
+                      if (i.getPackageName().equals(getPackageName())) en = true;
+                  String d = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+                  boolean sel = d != null && d.startsWith(getPackageName() + "/");
+                  st.setText("Etkin: " + (en ? "evet" : "hayır") + "    Seçili: " + (sel ? "evet" : "hayır"));
+                  tg.setText("Hazır Türkçe Q düzeni: " + (U.p(this).getBoolean("tr", true) ? "AÇIK" : "KAPALI"));
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/veysel/trklavye/MapActivity.java <<'EOF'
+          package com.veysel.trklavye;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.os.Bundle;
+          import android.view.KeyEvent;
+          import android.widget.*;
+          import java.util.Map;
+          import java.util.TreeMap;
+
+          public class MapActivity extends Activity {
+              LinearLayout l;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  ScrollView sv = new ScrollView(this);
+                  sv.setBackgroundColor(0xFF000000);
+                  l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  int pad = U.dp(this, 40);
+                  l.setPadding(pad, pad / 2, pad, pad / 2);
+                  sv.addView(l);
+                  setContentView(sv);
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  build();
+              }
+
+              void build() {
+                  l.removeAllViews();
+                  l.addView(U.tv(this, "Tuş atamaları", 26, 0xFFFFFFFF));
+                  l.addView(U.tv(this, "Senin atamaların hazır Türkçe Q düzeninin üstüne yazar. Hazır kısayol: Ctrl+Boşluk = klavye seçici.", 15, 0xFFAAAAAA));
+                  l.addView(U.btn(this, "+ Yeni atama ekle", v -> capture()));
+                  Map<String, Object> all = new TreeMap<String, Object>(U.p(this).getAll());
+                  for (Map.Entry<String, Object> en : all.entrySet()) {
+                      final String key = en.getKey();
+                      if (!key.startsWith("k") || !(en.getValue() instanceof String)) continue;
+                      String[] pr = key.substring(1).split("_");
+                      int code, mod;
+                      try {
+                          code = Integer.parseInt(pr[0]);
+                          mod = Integer.parseInt(pr[1]);
+                      } catch (Exception x) {
+                          continue;
+                      }
+                      String val = (String) en.getValue();
+                      String what = val.charAt(0) == 'A'
+                          ? (val.equals("Apicker") ? "Klavye seçiciyi aç" : "Klavye ayarlarını aç")
+                          : "yaz: " + val.substring(1);
+                      l.addView(U.btn(this, U.desc(code, mod) + "  →  " + what, v ->
+                          new AlertDialog.Builder(this).setMessage("Bu atama silinsin mi?")
+                              .setPositiveButton("Sil", (d, i) -> {
+                                  U.p(this).edit().remove(key).apply();
+                                  build();
+                              })
+                              .setNegativeButton("Vazgeç", null).show()));
+                  }
+              }
+
+              void capture() {
+                  AlertDialog d = new AlertDialog.Builder(this).setTitle("Bir tuşa bas")
+                      .setMessage("Atamak istediğin tuşa bas (istersen Shift / Ctrl / AltGr ile birlikte).\n\nİptal: Geri veya Esc.")
+                      .create();
+                  d.setOnKeyListener((di, k, e) -> {
+                      if (e.getAction() != KeyEvent.ACTION_DOWN || U.isMod(k)) return false;
+                      di.dismiss();
+                      if (k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_ESCAPE) choose(k, U.mod(e));
+                      return true;
+                  });
+                  d.show();
+              }
+
+              void choose(int k, int mod) {
+                  final String key = "k" + k + "_" + mod;
+                  String[] o = {"Karakter yaz", "Klavye seçiciyi aç", "Klavye ayarlarını aç"};
+                  new AlertDialog.Builder(this).setTitle(U.desc(k, mod) + " ne yapsın?")
+                      .setItems(o, (d, i) -> {
+                          if (i == 0) ask(key);
+                          else save(key, i == 1 ? "Apicker" : "Asettings");
+                      })
+                      .setNegativeButton("İptal", null).show();
+              }
+
+              void ask(String key) {
+                  EditText et = new EditText(this);
+                  et.setSingleLine(true);
+                  new AlertDialog.Builder(this).setTitle("Yazılacak karakter").setView(et)
+                      .setPositiveButton("Kaydet", (d, i) -> {
+                          String s = et.getText().toString();
+                          if (!s.isEmpty()) save(key, "C" + s);
+                      })
+                      .setNegativeButton("İptal", null).show();
+              }
+
+              void save(String key, String v) {
+                  U.p(this).edit().putString(key, v).apply();
+                  build();
+              }
+          }
+          EOF
+
+      - name: Derle
+        run: gradle assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TR-Klavye-APK
+          path: app/build/outputs/apk/release/*.apk
